@@ -252,7 +252,9 @@ class OpenAIProvider(Provider):
             return None
 
         model_name = model["id"]
-        context_window_size = self.get_model_context_window_size(model_name)
+        # Prefer the context length reported by the endpoint, since it is authoritative for the
+        # model actually being served. Fall back to our specs only when the endpoint omits it.
+        context_window_size = model.get(length_key) or self.get_model_context_window_size(model_name)
 
         if not context_window_size:
             logger.info("No context window size found for model: %s", model_name)
@@ -269,7 +271,9 @@ class OpenAIProvider(Provider):
             return None
 
         model_name = model["id"]
-        context_window_size = await self.get_model_context_window_size_async(model_name)
+        # Prefer the context length reported by the endpoint, since it is authoritative for the
+        # model actually being served. Fall back to litellm specs only when the endpoint omits it.
+        context_window_size = model.get(length_key) or await self.get_model_context_window_size_async(model_name)
 
         if not context_window_size:
             logger.info("No context window size found for model: %s", model_name)

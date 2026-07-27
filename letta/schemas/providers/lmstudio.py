@@ -43,7 +43,7 @@ class LMStudioOpenAIProvider(OpenAIProvider):
                 continue
 
             # TODO (cliandy): previously we didn't get the backup context size, is this valid?
-            check = self._do_model_checks_for_name_and_context_size(model)
+            check = self._do_model_checks_for_name_and_context_size(model, length_key="max_context_length")
             if check is None:
                 continue
             model_name, context_window_size = check

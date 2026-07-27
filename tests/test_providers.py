@@ -352,6 +352,78 @@ def test_provider_casting():
     assert cast_provider.api_key_enc.get_plaintext() == "test_key"
 
 
+def _openai_compatible_provider() -> OpenAIProvider:
+    return OpenAIProvider(
+        name="openai-proxy",
+        api_key_enc=Secret.from_plaintext("test_key"),
+        base_url="https://example.com/v1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_openai_provider_prefers_api_reported_context_length():
+    """An endpoint that reports context_length is authoritative for the model it serves.
+
+    "custom-finetune-32b" is deliberately absent from litellm specs and LLM_MAX_CONTEXT_WINDOW,
+    so without reading the API value the context window silently collapses to the 30k default.
+    """
+    provider = _openai_compatible_provider()
+
+    configs = await provider._list_llm_models([{"id": "hf:test-org/custom-finetune-32b", "context_length": 262144}])
+
+    assert len(configs) == 1
+    assert configs[0].context_window == 262144
+
+
+@pytest.mark.asyncio
+async def test_openai_provider_falls_back_when_context_length_absent():
+    """Endpoints that don't report a context length still fall back to our model specs."""
+    provider = _openai_compatible_provider()
+
+    configs = await provider._list_llm_models([{"id": "gpt-4o"}])
+
+    assert len(configs) == 1
+    assert configs[0].context_window == await provider.get_model_context_window_size_async("gpt-4o")
+
+
+def test_do_model_checks_honors_custom_length_key():
+    """Callers can point at a differently named field, e.g. LM Studio's max_context_length."""
+    provider = _openai_compatible_provider()
+
+    check = provider._do_model_checks_for_name_and_context_size(
+        {"id": "qwen/qwen3-27b", "max_context_length": 45000}, length_key="max_context_length"
+    )
+
+    assert check == ("qwen/qwen3-27b", 45000)
+
+
+@pytest.mark.asyncio
+async def test_lmstudio_uses_max_context_length_from_api(monkeypatch):
+    """LM Studio reports the loaded context length as max_context_length."""
+    import letta.llm_api.openai as openai_api
+    from letta.schemas.providers.lmstudio import LMStudioOpenAIProvider
+
+    async def fake_model_list(*args, **kwargs):
+        return {
+            "data": [
+                {
+                    "id": "qwen/qwen3-27b",
+                    "type": "llm",
+                    "compatibility_type": "gguf",
+                    "max_context_length": 45000,
+                }
+            ]
+        }
+
+    monkeypatch.setattr(openai_api, "openai_get_model_list_async", fake_model_list)
+
+    provider = LMStudioOpenAIProvider(name="lmstudio_openai", base_url="http://localhost:1234/v1")
+    configs = await provider.list_llm_models_async()
+
+    assert len(configs) == 1
+    assert configs[0].context_window == 45000
+
+
 @pytest.mark.asyncio
 async def test_provider_embedding_models_consistency():
     """Test that providers return consistent embedding model formats."""
